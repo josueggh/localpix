@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Localpix | Batch Image Converter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Added JSZip for zipping multiple files -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        .drag-over {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+
+        #preview-canvas {
+            display: none;
+        }
+
+        .file-list-container::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .file-list-container::-webkit-scrollbar-thumb {
+            background-color: #cbd5e1;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+
+<body class="bg-slate-50 min-h-screen font-sans text-slate-900">
+
+    <div class="max-w-4xl mx-auto py-12 px-4">
+        <!-- Header -->
+        <header class="mb-10 text-center">
+            <h1 class="text-3xl font-bold text-slate-800 mb-2">Batch Image Converter</h1>
+            <p class="text-slate-600">Convert multiple images to WebP, PNG, or JPG locally. Batches are automatically
+                zipped.</p>
+        </header>
+
+        <!-- Main Card -->
+        <main class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+
+            <!-- Drop Zone -->
+            <div id="drop-zone"
+                class="m-6 border-2 border-dashed border-slate-300 rounded-xl p-8 text-center transition-all cursor-pointer hover:border-blue-400 group">
+                <input type="file" id="file-input" class="hidden" accept="image/png, image/jpeg, image/webp" multiple>
+                <div class="flex flex-col items-center">
+                    <svg class="w-12 h-12 text-slate-400 group-hover:text-blue-500 mb-4 transition-colors" fill="none"
+                        stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z">
+                        </path>
+                    </svg>
+                    <p class="text-lg font-medium text-slate-700">Click to upload or drag & drop multiple images</p>
+                    <p class="text-sm text-slate-500 mt-1">PNG, JPG, or WebP</p>
+                </div>
+            </div>
+
+            <!-- Configuration -->
+            <div id="controls" class="hidden border-t border-slate-100 p-6 bg-slate-50/50">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-end">
+                    <!-- Format Selection -->
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">Global Target Format</label>
+                        <select id="target-format"
+                            class="w-full bg-white border border-slate-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 outline-none transition-all">
+                            <option value="image/webp">WebP (Recommended)</option>
+                            <option value="image/png">PNG</option>
+                            <option value="image/jpeg">JPEG</option>
+                        </select>
+                    </div>
+
+                    <!-- Quality Slider -->
+                    <div id="quality-container">
+                        <div class="flex justify-between mb-2">
+                            <label class="text-sm font-semibold text-slate-700">Quality</label>
+                            <span id="quality-value" class="text-sm font-medium text-blue-600">80%</span>
+                        </div>
+                        <input type="range" id="quality-range" min="1" max="100" value="80"
+                            class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                    </div>
+                </div>
+            </div>
+
+            <!-- File List Queue -->
+            <div id="file-queue-section" class="hidden border-t border-slate-100">
+                <div class="p-4 bg-slate-100/50 flex justify-between items-center px-6">
+                    <h3 class="text-sm font-bold text-slate-600 uppercase tracking-wider">Queue (<span
+                            id="file-count">0</span>)</h3>
+                    <button id="clear-all"
+                        class="text-xs font-semibold text-red-500 hover:text-red-700 transition-colors">Clear
+                        All</button>
+                </div>
+                <div id="file-list" class="file-list-container max-h-[400px] overflow-y-auto divide-y divide-slate-100">
+                    <!-- Files injected here -->
+                </div>
+
+                <!-- Action Footer -->
+                <div class="p-6 bg-white border-t border-slate-100 flex justify-end">
+                    <button id="convert-all-btn"
+                        class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-10 rounded-xl transition-all shadow-lg shadow-blue-200 active:transform active:scale-95 flex items-center">
+                        <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        <span id="btn-text">Convert & Download All</span>
+                    </button>
+                </div>
+            </div>
+        </main>
+
+        <!-- Notification Area -->
+        <div id="status-message" class="mt-6 text-center text-sm font-medium transition-all opacity-0"></div>
+    </div>
+
+    <!-- Hidden canvas for processing -->
+    <canvas id="preview-canvas"></canvas>
+
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const controls = document.getElementById('controls');
+        const fileQueueSection = document.getElementById('file-queue-section');
+        const fileList = document.getElementById('file-list');
+        const fileCountSpan = document.getElementById('file-count');
+        const targetFormat = document.getElementById('target-format');
+        const qualityRange = document.getElementById('quality-range');
+        const qualityValue = document.getElementById('quality-value');
+        const qualityContainer = document.getElementById('quality-container');
+        const convertAllBtn = document.getElementById('convert-all-btn');
+        const btnText = document.getElementById('btn-text');
+        const clearAllBtn = document.getElementById('clear-all');
+        const canvas = document.getElementById('preview-canvas');
+        const statusMsg = document.getElementById('status-message');
+
+        let queue = [];
+
+        // UI Interactions
+        dropZone.onclick = () => fileInput.click();
+
+        qualityRange.oninput = (e) => {
+            qualityValue.textContent = `${e.target.value}%`;
+        };
+
+        targetFormat.onchange = (e) => {
+            qualityContainer.style.opacity = e.target.value === 'image/png' ? '0.3' : '1';
+            qualityContainer.style.pointerEvents = e.target.value === 'image/png' ? 'none' : 'auto';
+        };
+
+        clearAllBtn.onclick = () => {
+            queue.forEach(item => URL.revokeObjectURL(item.previewUrl));
+            queue = [];
+            renderQueue();
+        };
+
+        // File Selection Logic
+        fileInput.onchange = (e) => handleFiles(e.target.files);
+
+        dropZone.ondragover = (e) => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        };
+
+        dropZone.ondragleave = () => dropZone.classList.remove('drag-over');
+
+        dropZone.ondrop = (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+            handleFiles(e.dataTransfer.files);
+        };
+
+        function handleFiles(files) {
+            const newFiles = Array.from(files).filter(file => file.type.startsWith('image/'));
+
+            if (newFiles.length === 0) {
+                showStatus('No valid images found.', 'text-red-600');
+                return;
+            }
+
+            const queueItems = newFiles.map(file => ({
+                id: crypto.randomUUID(),
+                file: file,
+                previewUrl: URL.createObjectURL(file)
+            }));
+
+            queue = [...queue, ...queueItems];
+            renderQueue();
+            showStatus(`Added ${newFiles.length} images to queue.`, 'text-blue-600');
+        }
+
+        function removeFile(id) {
+            const item = queue.find(i => i.id === id);
+            if (item) URL.revokeObjectURL(item.previewUrl);
+            queue = queue.filter(i => i.id !== id);
+            renderQueue();
+        }
+
+        function renderQueue() {
+            if (queue.length === 0) {
+                controls.classList.add('hidden');
+                fileQueueSection.classList.add('hidden');
+                return;
+            }
+
+            controls.classList.remove('hidden');
+            fileQueueSection.classList.remove('hidden');
+            fileCountSpan.textContent = queue.length;
+            btnText.textContent = queue.length > 1 ? 'Convert & Zip All' : 'Convert & Download';
+
+            fileList.innerHTML = queue.map(item => `
+                <div class="flex items-center justify-between p-4 hover:bg-slate-50 transition-colors">
+                    <div class="flex items-center space-x-4 overflow-hidden">
+                        <div class="w-12 h-12 rounded border border-slate-200 bg-cover bg-center flex-shrink-0" style="background-image: url('${item.previewUrl}')"></div>
+                        <div class="truncate">
+                            <p class="text-sm font-semibold text-slate-800 truncate">${item.file.name}</p>
+                            <p class="text-xs text-slate-500">${(item.file.size / 1024).toFixed(1)} KB</p>
+                        </div>
+                    </div>
+                    <button onclick="removeFile('${item.id}')" class="p-2 text-slate-400 hover:text-red-500 transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function showStatus(msg, colorClass) {
+            statusMsg.textContent = msg;
+            statusMsg.className = `mt-6 text-center text-sm font-medium transition-all opacity-100 ${colorClass}`;
+            setTimeout(() => {
+                statusMsg.style.opacity = '0';
+            }, 3500);
+        }
+
+        // Helper to get formatted filename
+        function getNewFileName(oldName, mimeType) {
+            const extension = mimeType.split('/')[1].replace('x-icon', 'ico');
+            const cleanName = oldName.substring(0, oldName.lastIndexOf('.')) || oldName;
+            return `${cleanName}.${extension === 'jpeg' ? 'jpg' : extension}`;
+        }
+
+        // Single Image Processing
+        async function processImage(item, mimeType, quality) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+
+                    // Get base64 data
+                    const dataUrl = canvas.toDataURL(mimeType, quality);
+                    const fileName = getNewFileName(item.file.name, mimeType);
+
+                    resolve({ fileName, dataUrl });
+                };
+                img.src = item.previewUrl;
+            });
+        }
+
+        convertAllBtn.onclick = async () => {
+            if (queue.length === 0) return;
+
+            convertAllBtn.disabled = true;
+            btnText.textContent = 'Processing...';
+            convertAllBtn.classList.add('opacity-50', 'cursor-not-allowed');
+
+            const mimeType = targetFormat.value;
+            const quality = qualityRange.value / 100;
+            const results = [];
+
+            // 1. Process all images
+            for (let i = 0; i < queue.length; i++) {
+                const result = await processImage(queue[i], mimeType, quality);
+                results.push(result);
+            }
+
+            // 2. Decide: Single Download or Zip
+            if (results.length === 1) {
+                const link = document.createElement('a');
+                link.download = results[0].fileName;
+                link.href = results[0].dataUrl;
+                link.click();
+                showStatus(`Downloaded ${results[0].fileName}`, 'text-blue-600');
+            } else {
+                const zip = new JSZip();
+                results.forEach(res => {
+                    // Strip the Data URL header to get raw base64
+                    const base64Data = res.dataUrl.split(',')[1];
+                    zip.file(res.fileName, base64Data, { base64: true });
+                });
+
+                const content = await zip.generateAsync({ type: "blob" });
+                const zipUrl = URL.createObjectURL(content);
+
+                const link = document.createElement('a');
+                link.download = "converted_images.zip";
+                link.href = zipUrl;
+                link.click();
+
+                // Cleanup
+                setTimeout(() => URL.revokeObjectURL(zipUrl), 100);
+                showStatus(`Successfully zipped ${results.length} images!`, 'text-green-600');
+            }
+
+            convertAllBtn.disabled = false;
+            btnText.textContent = queue.length > 1 ? 'Convert & Zip All' : 'Convert & Download';
+            convertAllBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        };
+    </script>
+</body>
+
+</html>
